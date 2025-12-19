@@ -56,6 +56,41 @@ export function Chart() {
   const close = latestCandle?.close || currentPrice;
   const volume = priceUpdates.get(activeInstrument)?.volume || 0;
 
+  // Generate static candle data
+  const generateStaticCandles = (basePrice: number, count: number = 200) => {
+    const candles: Array<{ time: number; open: number; high: number; low: number; close: number; volume: number }> = [];
+    const now = Date.now();
+    const oneMinute = 60000;
+    let currentPrice = basePrice;
+    
+    for (let i = count; i >= 0; i--) {
+      const candleTime = (now - (i * oneMinute)) / 1000;
+      const volatility = currentPrice * 0.002;
+      const trend = (Math.random() - 0.48) * 0.0005;
+      const priceChange = (Math.random() - 0.5) * volatility * 2 + trend * currentPrice;
+      
+      const open = currentPrice;
+      const close = Math.max(0.01, open + priceChange);
+      const bodyRange = Math.abs(close - open);
+      const wickSize = bodyRange * (0.5 + Math.random() * 1.5);
+      const high = Math.max(open, close) + wickSize * Math.random();
+      const low = Math.min(open, close) - wickSize * Math.random();
+      
+      candles.push({
+        time: candleTime as any,
+        open,
+        high: Math.max(high, open, close),
+        low: Math.min(low, open, close),
+        close,
+        volume: Math.floor(Math.random() * 8000) + 500,
+      });
+      
+      currentPrice = close;
+    }
+    
+    return candles;
+  };
+
   useEffect(() => {
     if (!chartContainerRef.current || !rsiContainerRef.current) return;
 
@@ -302,86 +337,77 @@ export function Chart() {
       });
     }
 
-    // Initialize market engine
-    const engine = new MarketEngine();
-    engineRef.current = engine;
+    // Generate static candles immediately
+    const basePrice = instrument?.basePrice || 100;
+    const staticCandles = generateStaticCandles(basePrice, 200);
+    const latestPrice = staticCandles[staticCandles.length - 1].close;
 
-    // Load initial candles - wait a bit for generation
-    const loadCandles = () => {
-      const candles = engine.getCandles(activeInstrument);
-      if (candles.length > 0) {
-        const candleData = candles.map(c => ({
-          time: (c.time / 1000) as any,
-          open: c.open,
-          high: c.high,
-          low: c.low,
-          close: c.close,
-        }));
-        
-        candleSeries.setData(candleData);
+    // Set static candle data immediately
+    candleSeries.setData(staticCandles.map(c => ({
+      time: c.time as any,
+      open: c.open,
+      high: c.high,
+      low: c.low,
+      close: c.close,
+    })));
 
-        volumeSeries.setData(candles.map(c => ({
-          time: (c.time / 1000) as any,
-          value: c.volume,
-          color: c.close >= c.open ? '#26a69a80' : '#ef535080',
+    volumeSeries.setData(staticCandles.map(c => ({
+      time: c.time as any,
+      value: c.volume,
+      color: c.close >= c.open ? '#26a69a80' : '#ef535080',
+    })));
+
+    if (showVWAP) {
+      const vwap = calculateVWAP(staticCandles);
+      vwapSeries.setData(staticCandles.map((c, i) => ({
+        time: c.time as any,
+        value: vwap[i],
+      })));
+    }
+
+    // Calculate and set RSI data
+    if (showRSI && rsiSeriesRef.current && rsiMaSeriesRef.current) {
+      const rsi = calculateRSI(staticCandles);
+      const rsiMa = calculateRSI(staticCandles, 9);
+      
+      if (rsi.length > 0) {
+        rsiSeriesRef.current.setData(staticCandles.slice(14).map((c, i) => ({
+          time: c.time as any,
+          value: rsi[i] || 50,
         })));
 
-        if (showVWAP) {
-          const vwap = calculateVWAP(candles);
-          vwapSeries.setData(candles.map((c, i) => ({
-            time: (c.time / 1000) as any,
-            value: vwap[i],
-          })));
-        }
-
-        // Load RSI data
-        if (showRSI && rsiSeriesRef.current && rsiMaSeriesRef.current) {
-          const rsi = calculateRSI(candles);
-          const rsiMa = calculateRSI(candles, 9); // 9-period MA of RSI
-          
-          if (rsi.length > 0) {
-            rsiSeriesRef.current.setData(candles.slice(14).map((c, i) => ({
-              time: (c.time / 1000) as any,
-              value: rsi[i] || 50,
-            })));
-
-            rsiMaSeriesRef.current.setData(candles.slice(14).map((c, i) => ({
-              time: (c.time / 1000) as any,
-              value: rsiMa[i] || 50,
-            })));
-          }
-        }
-
-        // Add price line
-        const latestPrice = candles[candles.length - 1].close;
-        priceLineRef.current = candleSeries.createPriceLine({
-          price: latestPrice,
-          color: '#ffd700',
-          lineWidth: 1,
-          lineStyle: 2, // Dashed
-          axisLabelVisible: true,
-          title: '',
-        });
-
-        // Fit content after data is loaded
-        setTimeout(() => {
-          try {
-            chart.timeScale().fitContent();
-            if (rsiChart) {
-              rsiChart.timeScale().fitContent();
-            }
-          } catch (e) {
-            // Ignore errors
-          }
-        }, 100);
-      } else {
-        // Retry if candles not ready yet
-        setTimeout(loadCandles, 50);
+        rsiMaSeriesRef.current.setData(staticCandles.slice(14).map((c, i) => ({
+          time: c.time as any,
+          value: rsiMa[i] || 50,
+        })));
       }
-    };
-    
-    // Start loading candles
-    loadCandles();
+    }
+
+    // Add price line immediately
+    priceLineRef.current = candleSeries.createPriceLine({
+      price: latestPrice,
+      color: '#ffd700',
+      lineWidth: 1,
+      lineStyle: 2, // Dashed
+      axisLabelVisible: true,
+      title: '',
+    });
+
+    // Fit content
+    setTimeout(() => {
+      try {
+        chart.timeScale().fitContent();
+        if (rsiChart) {
+          rsiChart.timeScale().fitContent();
+        }
+      } catch (e) {
+        // Ignore errors
+      }
+    }, 100);
+
+    // Initialize market engine for future updates (but don't wait for it)
+    const engine = new MarketEngine();
+    engineRef.current = engine;
 
     // Start market updates
     engine.start(({ priceUpdates: updates }) => {
@@ -503,63 +529,93 @@ export function Chart() {
 
   // Update chart when instrument changes
   useEffect(() => {
-    if (!engineRef.current || !candleSeriesRef.current || !volumeSeriesRef.current) return;
+    if (!chartRef.current || !candleSeriesRef.current || !volumeSeriesRef.current) return;
 
-    const candles = engineRef.current.getCandles(activeInstrument);
+    // Generate new static candles for the new instrument
+    const basePrice = instrument?.basePrice || 100;
+    const staticCandles = generateStaticCandles(basePrice, 200);
+    const latestPrice = staticCandles[staticCandles.length - 1].close;
     
-    candleSeriesRef.current.setData(candles.map(c => ({
-      time: (c.time / 1000) as any,
+    candleSeriesRef.current.setData(staticCandles.map(c => ({
+      time: c.time as any,
       open: c.open,
       high: c.high,
       low: c.low,
       close: c.close,
     })));
 
-    volumeSeriesRef.current.setData(candles.map(c => ({
-      time: (c.time / 1000) as any,
+    volumeSeriesRef.current.setData(staticCandles.map(c => ({
+      time: c.time as any,
       value: c.volume,
       color: c.close >= c.open ? '#26a69a80' : '#ef535080',
     })));
 
     if (showVWAP && vwapSeriesRef.current) {
-      const vwap = calculateVWAP(candles);
-      vwapSeriesRef.current.setData(candles.map((c, i) => ({
-        time: (c.time / 1000) as any,
+      const vwap = calculateVWAP(staticCandles);
+      vwapSeriesRef.current.setData(staticCandles.map((c, i) => ({
+        time: c.time as any,
         value: vwap[i],
       })));
     }
 
     if (showRSI && rsiSeriesRef.current && rsiMaSeriesRef.current) {
-      const rsi = calculateRSI(candles);
-      const rsiMa = calculateRSI(candles, 9);
+      const rsi = calculateRSI(staticCandles);
+      const rsiMa = calculateRSI(staticCandles, 9);
       
-      rsiSeriesRef.current.setData(candles.slice(14).map((c, i) => ({
-        time: (c.time / 1000) as any,
-        value: rsi[i] || 50,
-      })));
+      if (rsi.length > 0) {
+        rsiSeriesRef.current.setData(staticCandles.slice(14).map((c, i) => ({
+          time: c.time as any,
+          value: rsi[i] || 50,
+        })));
 
-      rsiMaSeriesRef.current.setData(candles.slice(14).map((c, i) => ({
-        time: (c.time / 1000) as any,
-        value: rsiMa[i] || 50,
-      })));
-    }
-
-    // Only fit content if charts have data
-    if (chartRef.current && candles.length > 0) {
-      try {
-        chartRef.current.timeScale().fitContent();
-      } catch (e) {
-        // Ignore errors if chart not ready
+        rsiMaSeriesRef.current.setData(staticCandles.slice(14).map((c, i) => ({
+          time: c.time as any,
+          value: rsiMa[i] || 50,
+        })));
       }
     }
-    if (rsiChartRef.current && candles.length > 14) {
+
+    // Update price line
+    if (priceLineRef.current && candleSeriesRef.current) {
       try {
-        rsiChartRef.current.timeScale().fitContent();
+        candleSeriesRef.current.removePriceLine(priceLineRef.current);
       } catch (e) {
-        // Ignore errors if chart not ready
+        // Ignore
       }
     }
-  }, [activeInstrument, showVWAP, showRSI]);
+    if (candleSeriesRef.current) {
+      try {
+        priceLineRef.current = candleSeriesRef.current.createPriceLine({
+          price: latestPrice,
+          color: '#ffd700',
+          lineWidth: 1,
+          lineStyle: 2, // Dashed
+          axisLabelVisible: true,
+          title: '',
+        });
+      } catch (e) {
+        // Ignore
+      }
+    }
+
+    // Fit content after data is loaded
+    setTimeout(() => {
+      if (chartRef.current && staticCandles.length > 0) {
+        try {
+          chartRef.current.timeScale().fitContent();
+        } catch (e) {
+          // Ignore errors if chart not ready
+        }
+      }
+      if (rsiChartRef.current && staticCandles.length > 14) {
+        try {
+          rsiChartRef.current.timeScale().fitContent();
+        } catch (e) {
+          // Ignore errors if chart not ready
+        }
+      }
+    }, 100);
+  }, [activeInstrument, showVWAP, showRSI, instrument]);
 
   // Toggle VWAP visibility
   useEffect(() => {
